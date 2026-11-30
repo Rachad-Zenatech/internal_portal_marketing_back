@@ -330,11 +330,51 @@ Search Console exclude Pakistan and the Philippines; Ads cost has no country
 exclusions. Each source's time zone and Ads account currency are retained. Google
 key events and ad conversions are not automatically CRM leads.
 
-Reports load on demand, with independent source errors and a bounded five-minute
-in-memory cache. Identical concurrent requests share a fetch. **Load reports** may
-return cached results; the fetched time is displayed. Scheduled sync and PostgreSQL
-report history are not part of this initial integration. This setup is separate
-from the existing Google Ads OAuth account integrations.
+Reports and sync history are stored in PostgreSQL, per brand, date range and source.
+**Load reports** shows the saved data immediately and starts a background refresh
+when the last attempt is at least 60 minutes old. A first visit shows a pending
+state until the first refresh completes. **Refresh data** requests an earlier
+refresh, requires `INITIATIVES_UPDATE`, and allows at most one attempt per minute
+for the same report. Viewing reports and history requires `INITIATIVES_VIEW`.
+
+A failed source refresh preserves its last successful rows, totals and timestamp;
+other sources can still update. The page labels stale data, shows safe errors and
+provides the latest ten sync attempts. Successful empty reports replace older data.
+Stored data survives API/container restarts. PostgreSQL locks prevent duplicate
+refreshes across workers; interrupted attempts are recorded and can retry after
+three minutes. These reports remain separate from the Google Ads OAuth integrations.
+
+Apply the migration to the intended database before starting the updated API:
+
+```bash
+alembic upgrade head
+# Local Docker alternative:
+docker compose exec api alembic upgrade head
+```
+
+Enable unattended refreshes in the backend environment:
+
+```env
+GOOGLE_REPORTS_SYNC_ENABLED=true
+GOOGLE_REPORTS_SYNC_INTERVAL_MINUTES=1440
+# Blank selects every configured brand; alternatively use codes such as daas,zenadrone.
+GOOGLE_REPORTS_SYNC_BRANDS=
+GOOGLE_REPORTS_LOOKBACK_DAYS=7
+GOOGLE_REPORTS_CACHE_MINUTES=60
+```
+
+The scheduler checks on startup and every five minutes, refreshing due reports
+daily by default. It covers each selected brand's rolling seven-day window ending
+four days ago, plus up to 32 recently viewed windows from the last 30 days.
+Manual, on-demand and scheduled attempts share the same stored timing and locks.
+Scheduling defaults to disabled until explicitly enabled. Restart/recreate the API
+after changing these settings; keep its existing authorized ADC file mounted
+read-only. Authentication failures remain visible in history and retain saved data.
+The scheduler runs inside the API, so the API must stay running for refreshes.
+
+Additional endpoints are `POST /api/marketing/google/refresh` (202 Accepted) and
+`GET /api/marketing/google/history`, using the same brand/date query parameters as
+the report endpoint. History accepts `limit=1..100` (default 10).
 
 The steps below are for running the API outside Docker, from a Python virtual environment.
 

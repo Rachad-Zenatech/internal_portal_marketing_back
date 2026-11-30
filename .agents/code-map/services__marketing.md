@@ -52,3 +52,11 @@ Each symbol shows its start line (`L<n>`); read from there to the next symbol's 
 - `queue_refresh` (def) L79
 - `get_google_report` (def) L90
 - `stop_refresh_tasks` (def) L106
+
+## services/marketing/google_reporting_sync_job.py (70 lines) - Daily persistent Google refreshes, with PostgreSQL locks shared by all workers.
+- `sync_enabled` (def) L15
+- `selected_brands` (def) L19
+- `sync_due_reports` (def) L27
+- `sync_loop` (def) L46
+- `with_google_reporting` (def) L57
+    - `combined` (def) L59

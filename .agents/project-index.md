@@ -90,6 +90,7 @@ For function and route definitions with their line numbers, grep `.agents/code-m
 - services/marketing/google_reporting_fetch.py (48 lines) - Fetch independent Google sources with bounded timeouts and safe errors.
 - services/marketing/google_reporting_repository.py (132 lines) - PostgreSQL report persistence; a failed attempt never replaces a successful payload.
 - services/marketing/google_reporting_service.py (111 lines) - Serve durable reports while refreshes run independently in the background.
+- services/marketing/google_reporting_sync_job.py (70 lines) - Daily persistent Google refreshes, with PostgreSQL locks shared by all workers.
 - services/microsoft_graph/graph_service.py (420 lines) - Microsoft Graph API client for employee profile sync.
 - services/microsoft_graph/graph_sync_job.py (132 lines) - Periodic Microsoft Graph sync for already-known employees.
 - services/navan/navan_cost_sync_job.py (671 lines) - Keeps each event's Navan travel cost up to date: one cost line per event, booking type and currency with the total of the event's active ...
