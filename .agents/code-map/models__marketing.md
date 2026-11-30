@@ -4,8 +4,9 @@
 
 Each symbol shows its start line (`L<n>`); read from there to the next symbol's line, not the whole file.
 
-## models/marketing/google_reporting_model.py (46 lines) - Dashboard responses from the company's read-only Google marketing reader.
-- `GoogleReportingBrand` (class) L8
-- `GoogleAdsCampaign` (class) L14
-- `GoogleReportSection` (class) L28
-- `GoogleMarketingReport` (class) L38
+## models/marketing/google_reporting_model.py (64 lines) - Saved Google reporting responses and safe sync history.
+- `GoogleReportingBrand` (class) L9
+- `GoogleAdsCampaign` (class) L15
+- `GoogleReportSection` (class) L29
+- `GoogleMarketingReport` (class) L43
+- `GoogleReportSyncRun` (class) L56

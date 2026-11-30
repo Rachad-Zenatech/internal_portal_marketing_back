@@ -37,7 +37,7 @@ to find the right file.
 | .agents/code-map/services__events.md | 4 | 5 KB |
 | .agents/code-map/services__hubspot.md | 3 | 6 KB |
 | .agents/code-map/services__initiatives.md | 2 | 1 KB |
-| .agents/code-map/services__marketing.md | 4 | 1 KB |
+| .agents/code-map/services__marketing.md | 7 | 2 KB |
 | .agents/code-map/services__microsoft_graph.md | 2 | 2 KB |
 | .agents/code-map/services__navan.md | 3 | 5 KB |
 | .agents/code-map/services__notifications.md | 4 | 4 KB |

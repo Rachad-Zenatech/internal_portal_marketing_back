@@ -36,6 +36,7 @@ if config.config_file_name is not None:
 # When a table changes, update its Table() there first, then run
 # `alembic revision --autogenerate`.
 from postgresql_db import schema_metadata
+from postgresql_db import google_reporting_metadata  # noqa: F401 - register reporting tables
 
 target_metadata = schema_metadata.metadata
 

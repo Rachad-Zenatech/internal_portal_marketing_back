@@ -19,8 +19,36 @@ Each symbol shows its start line (`L<n>`); read from there to the next symbol's 
 - `ReaderAccount` (class) L8
 - `reporting_brands` (def) L28
 
-## services/marketing/google_reporting_service.py (78 lines) - On-demand Google reports, independently failing sources, and a bounded five-minute cache.
-- `_section` (def) L20
-- `_fetch_report` (def) L38
-- `get_google_report` (def) L51 - Coalesce concurrent requests; never store credentials or reports on disk.
-- `_finish_report` (def) L66
+## services/marketing/google_reporting_config.py (50 lines) - Google reporting refresh policy and resource-aware persistent cache keys.
+- `minutes` (def) L14
+- `cache_minutes` (def) L21
+- `sync_minutes` (def) L25
+- `default_dates` (def) L29
+- `validate_window` (def) L35
+- `window_key` (def) L43
+
+## services/marketing/google_reporting_fetch.py (48 lines) - Fetch independent Google sources with bounded timeouts and safe errors.
+- `_section` (def) L14
+- `fetch_sections` (def) L35
+
+## services/marketing/google_reporting_repository.py (132 lines) - PostgreSQL report persistence; a failed attempt never replaces a successful payload.
+- `lock_key` (def) L13
+- `ensure_windows` (def) L17
+- `ensure_window` (def) L37
+- `load_snapshots` (def) L41
+- `refresh_lock` (def) L51
+- `start_run` (def) L62
+- `finish_run` (def) L75
+- `interrupt_run` (def) L105
+- `recent_windows` (def) L111
+- `history` (def) L119
+
+## services/marketing/google_reporting_service.py (111 lines) - Serve durable reports while refreshes run independently in the background.
+- `age_minutes` (def) L17
+- `refresh_due` (def) L21
+- `saved_report` (def) L27
+- `refresh_window` (def) L53
+- `_finished` (def) L73
+- `queue_refresh` (def) L79
+- `get_google_report` (def) L90
+- `stop_refresh_tasks` (def) L106
