@@ -1,77 +1,110 @@
-"""On-demand Google reports, independently failing sources, and a bounded five-minute cache."""
+"""Serve durable reports while refreshes run independently in the background."""
 import asyncio
-import time
-from collections import OrderedDict
+import json
+import logging
 from datetime import date, datetime, timezone
 
-import httpx
-
 from models.marketing.google_reporting_model import GoogleMarketingReport, GoogleReportSection
-from services.marketing.google_report_readers import read_ads, read_ga4, read_search_console
-from services.marketing.google_reporting_accounts import ACCOUNTS, reporting_brands
-from services.shared.core.google_reader_auth_service import GoogleReaderAuthError
+from services.marketing import google_reporting_repository as repository
+from services.marketing.google_reporting_accounts import reporting_brands
+from services.marketing.google_reporting_config import SOURCES, cache_minutes, validate_window
+from services.marketing.google_reporting_fetch import fetch_sections
 
-_cache: OrderedDict[tuple, tuple[float, GoogleMarketingReport]] = OrderedDict()
-_pending: dict[tuple, asyncio.Task] = {}
-_CACHE_SECONDS = 300
-_MAX_REPORTS = 64
-
-
-async def _section(reader, client, account, start, end) -> GoogleReportSection:
-    try:
-        async with asyncio.timeout(45):
-            return await reader(client, account, start, end)
-    except GoogleReaderAuthError:
-        return GoogleReportSection(status="error", message="Reader sign-in or impersonation failed. Check the backend's ADC and reader permissions.")
-    except httpx.HTTPStatusError as exc:
-        code = exc.response.status_code
-        message = "Google rejected this report. Check this source's account access and API configuration."
-        if code == 429:
-            message = "Google's request quota was reached. Try again later."
-        return GoogleReportSection(status="error", message=f"{message} (HTTP {code})")
-    except (httpx.RequestError, TimeoutError):
-        return GoogleReportSection(status="error", message="Google could not be reached in time. Try again later.")
-    except (ValueError, KeyError, TypeError, IndexError):
-        return GoogleReportSection(status="error", message="Google returned an unexpected report format.")
+logger = logging.getLogger(__name__)
+_tasks: dict[str, asyncio.Task] = {}
 
 
-async def _fetch_report(brand: str, start: date, end: date) -> GoogleMarketingReport:
-    account = ACCOUNTS[brand]
-    async with httpx.AsyncClient(timeout=30) as client:
-        sections = await asyncio.gather(*(
-            _section(reader, client, account, start, end)
-            for reader in (read_ga4, read_search_console, read_ads)
-        ))
+def age_minutes(value) -> float:
+    return (datetime.now(timezone.utc) - value).total_seconds() / 60 if value else float("inf")
+
+
+def refresh_due(window: dict, minimum_age: int) -> bool:
+    attempt, finished = window["last_attempt_at"], window["last_finished_at"]
+    incomplete = attempt and (not finished or attempt > finished)
+    return age_minutes(attempt) >= (3 if incomplete else minimum_age)
+
+
+def saved_report(window: dict, snapshots: dict, refreshing=False, message=None) -> GoogleMarketingReport:
+    sections = {}
+    for source in SOURCES:
+        row = snapshots.get(source)
+        if not row:
+            sections[source] = GoogleReportSection(status="pending", message="No saved report yet. A refresh will populate this source.")
+            continue
+        payload = row["payload"]
+        if isinstance(payload, str):
+            payload = json.loads(payload)
+        section = GoogleReportSection.model_validate(payload) if payload else GoogleReportSection(status="error")
+        section.fetched_at = row["last_success_at"]
+        section.last_attempt_at = window["last_attempt_at"] or row["last_attempt_at"]
+        section.last_error = row["last_error"] or window["last_error"]
+        section.is_stale = bool(payload and (section.last_error or age_minutes(row["last_success_at"]) >= cache_minutes()))
+        if not payload:
+            section.message = section.last_error or "No successful report has been saved for this source."
+        sections[source] = section
+    fetched = [s.fetched_at for s in sections.values() if s.fetched_at]
     return GoogleMarketingReport(
-        brand=next(b for b in reporting_brands() if b.code == brand), date_from=start, date_to=end,
-        fetched_at=datetime.now(timezone.utc), ga4=sections[0], search_console=sections[1], ads=sections[2],
+        brand=next(b for b in reporting_brands() if b.code == window["brand"]),
+        date_from=window["date_from"], date_to=window["date_to"], fetched_at=max(fetched) if fetched else None,
+        last_attempt_at=window["last_attempt_at"], refreshing=bool(refreshing), refresh_message=message, **sections,
     )
 
 
-async def get_google_report(brand: str, start: date, end: date) -> GoogleMarketingReport:
-    """Coalesce concurrent requests; never store credentials or reports on disk."""
-    key = (brand, start, end)
-    cached = _cache.get(key)
-    if cached and time.monotonic() - cached[0] < _CACHE_SECONDS:
-        return cached[1]
-    if key not in _pending:
-        if len(_pending) >= 8:
-            raise RuntimeError("Google reporting is busy; try again shortly.")
-        task = asyncio.create_task(_fetch_report(brand, start, end))
-        _pending[key] = task
-        task.add_done_callback(lambda done: _finish_report(key, done))
-    return await asyncio.shield(_pending[key])
+async def refresh_window(window: dict, trigger="on_demand", minimum_age=None) -> None:
+    async with repository.refresh_lock(window["cache_key"]) as conn:
+        if conn is None:
+            return  # Another worker owns this window; it will write the shared snapshot.
+        current = dict(await conn.fetchrow("SELECT * FROM google_report_windows WHERE id=$1", window["id"]))
+        threshold = minimum_age if minimum_age is not None else cache_minutes()
+        if not refresh_due(current, threshold):
+            return
+        current, run_id = await repository.start_run(conn, current["id"], trigger)
+        try:
+            sections = await fetch_sections(current["brand"], current["date_from"], current["date_to"])
+            await repository.finish_run(conn, current["id"], run_id, sections)
+        except asyncio.CancelledError:
+            await repository.interrupt_run(conn, current["id"], run_id, "Refresh interrupted by backend shutdown.")
+            raise
+        except Exception as exc:
+            logger.error("Google report refresh failed", extra={"error_type": type(exc).__name__})
+            await repository.interrupt_run(conn, current["id"], run_id, "Refresh could not be completed. Last saved data was retained.")
 
 
-def _finish_report(key: tuple, task: asyncio.Task) -> None:
-    _pending.pop(key, None)
-    if task.cancelled() or task.exception() is not None:
+def _finished(key: str, task: asyncio.Task) -> None:
+    _tasks.pop(key, None)
+    if not task.cancelled() and task.exception() is not None:
+        logger.error("Google background refresh failed", extra={"error_type": type(task.exception()).__name__})
+
+
+def queue_refresh(window: dict, trigger="on_demand", minimum_age=None) -> None:
+    key = window["cache_key"]
+    if key in _tasks:
         return
-    report = task.result()
-    # Don't retain transient errors for five minutes.
-    if any(section.status == "error" for section in (report.ga4, report.search_console, report.ads)):
-        return
-    _cache[key] = (time.monotonic(), report)
-    _cache.move_to_end(key)
-    while len(_cache) > _MAX_REPORTS:
-        _cache.popitem(last=False)
+    if len(_tasks) >= 8:
+        raise RuntimeError("Google report refresh queue is busy. Try again shortly.")
+    task = asyncio.create_task(refresh_window(window, trigger, minimum_age), name="google-report-refresh")
+    _tasks[key] = task
+    task.add_done_callback(lambda done: _finished(key, done))
+
+
+async def get_google_report(brand: str, start: date, end: date, manual=False) -> GoogleMarketingReport:
+    validate_window(brand, start, end)
+    window = await repository.ensure_window(brand, start, end)
+    snapshots = await repository.load_snapshots(window["id"])
+    incomplete = window["last_attempt_at"] and (not window["last_finished_at"] or window["last_attempt_at"] > window["last_finished_at"])
+    running = bool(incomplete and age_minutes(window["last_attempt_at"]) < 3) or window["cache_key"] in _tasks
+    threshold = 1 if manual else cache_minutes()
+    message = None
+    if not running and refresh_due(window, threshold):
+        queue_refresh(window, "manual" if manual else "on_demand", threshold)
+        running = True
+    elif manual and not running:
+        message = "A refresh was attempted less than a minute ago. Try again shortly."
+    return saved_report(window, snapshots, running, message)
+
+
+async def stop_refresh_tasks() -> None:
+    tasks = list(_tasks.values())
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)

@@ -4,6 +4,9 @@
 
 Each symbol shows its start line (`L<n>`); read from there to the next symbol's line, not the whole file.
 
-## tools/marketing/google_reporting_router.py (38 lines) - Permission-protected Google reports using the backend's configured reader.
-- `get_google_reporting_brands` (def) L14 [GET /brands]
-- `google_marketing_report` (def) L19 [GET /report]
+## tools/marketing/google_reporting_router.py (59 lines) - Permission-protected saved reports, refresh requests and sync history.
+- `report_dates` (def) L16
+- `get_google_reporting_brands` (def) L27 [GET /brands]
+- `google_marketing_report` (def) L32 [GET /report]
+- `refresh_google_report` (def) L44
+- `google_report_history` (def) L53 [GET /history]

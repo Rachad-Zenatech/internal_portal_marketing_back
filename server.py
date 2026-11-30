@@ -22,14 +22,14 @@ from pydantic import BaseModel, Field
 from starlette.middleware.sessions import SessionMiddleware
 
 # MCP tools & AI functions
-from mcp_tools import register_all as register_mcp_tools
-from mcp_tools import sync_mcp_tools_to_vector_db
+from mcp_tools import register_all as register_mcp_tools, sync_mcp_tools_to_vector_db
 from postgresql_db.database import close_pool, create_pool, fetch_one
 from services.ads.google.google_ads_sync_job import google_ads_sync_enabled, google_ads_sync_loop
 from services.ads.microsoft.microsoft_ads_sync_job import microsoft_ads_sync_enabled, microsoft_ads_sync_loop
 from services.ai.core import assistant_chat_service
 from services.ai.observability import ai_observability
 from services.hubspot.hubspot_campaign_sync_job import hubspot_sync_enabled, hubspot_sync_loop
+from services.marketing.google_reporting_sync_job import with_google_reporting
 from services.microsoft_graph.graph_sync_job import graph_sync_loop
 from services.navan.navan_cost_sync_job import navan_cost_sync_enabled, navan_cost_sync_loop
 from services.shared.core.auth_service import (
@@ -62,8 +62,7 @@ from tools.marketing.google_reporting_router import router as google_reporting_r
 from tools.shared.core.auth_router import router as auth_router
 from tools.shared.core.log_router import router as log_router
 from tools.shared.core.observability import router as observability_router
-from tools.shared.core.rbac_router import get_current_user_id
-from tools.shared.core.rbac_router import router as rbac_router
+from tools.shared.core.rbac_router import get_current_user_id, router as rbac_router
 
 # FastAPI routers
 from tools.shared.core.search import router as search_router
@@ -256,7 +255,7 @@ CONTENT_SECURITY_POLICY = (
 app = FastAPI(
     title="Portal Administration Template API",
     version="1.0.0",
-    lifespan=lifespan,
+    lifespan=with_google_reporting(lifespan),
     docs_url="/docs" if _expose_docs else None,
     redoc_url="/redoc" if _expose_docs else None,
     openapi_url="/openapi.json" if _expose_docs else None,
